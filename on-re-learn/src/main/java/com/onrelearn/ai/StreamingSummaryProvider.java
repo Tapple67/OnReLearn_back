@@ -272,9 +272,10 @@ public final class StreamingSummaryProvider implements SummaryProvider {
             var response=HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(idle).build()
                     .send(request,HttpResponse.BodyHandlers.ofInputStream());
             try (var stream=response.body()) {
-                if (response.statusCode()!=200) LOG.warn("Summary provider returned HTTP {}", response.statusCode());
-                if (response.statusCode()==429 || response.statusCode()>=500) throw new OverloadedStreamFailure();
-                if (response.statusCode()!=200) throw failure(502);
+                int status = response.statusCode();
+                if (status != 200) LOG.warn("Summary provider returned HTTP {}", status);
+                if (status == 429 || status >= 500) throw new OverloadedStreamFailure();
+                if (status != 200) throw new AiResponseFailure(AiResponseFailure.Code.PROVIDER_HTTP, status);
                 // ! Bound inactivity and total runtime; partial output is never persisted as a success.
                 timer.scheduleAtFixedRate(() -> {
                     long now=System.nanoTime();

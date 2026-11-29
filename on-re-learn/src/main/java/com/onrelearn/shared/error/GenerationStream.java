@@ -37,6 +37,9 @@ public final class GenerationStream {
             if (exception instanceof AiResponseFailure ai) {
                 failure.put("code", ai.code().name());
                 if (ai.upstreamStatus() != null) failure.put("upstreamStatus", ai.upstreamStatus());
+                if (ai.code() == AiResponseFailure.Code.PROVIDER_HTTP && Integer.valueOf(401).equals(ai.upstreamStatus())) {
+                    failure.put("message", "AI API 인증에 실패했습니다. 서버에 설정된 API 키를 확인해 주세요.");
+                }
                 LOG.warn("AI generation detail: code={}, upstreamStatus={}", ai.code(), ai.upstreamStatus());
             }
             send.accept(failure);

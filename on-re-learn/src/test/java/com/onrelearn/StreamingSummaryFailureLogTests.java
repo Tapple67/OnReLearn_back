@@ -1,5 +1,6 @@
 package com.onrelearn;
 import com.onrelearn.ai.StreamingSummaryProvider;
+import com.onrelearn.shared.error.GenerationStream;
 import com.onrelearn.summary.ai.SummaryPrompt;
 import com.onrelearn.summary.service.SummaryInput;
 import com.sun.net.httpserver.HttpServer;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -18,6 +20,38 @@ import static org.junit.jupiter.api.Assertions.*;
 @ExtendWith(OutputCaptureExtension.class)
 class StreamingSummaryFailureLogTests {
     private static final String SECRET="private-upstream-message";
+
+    @Test void rejectedProviderKeyIsReportedInSummaryStream(CapturedOutput output) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            byte[] body = ("{\"error\":{\"message\":\"" + SECRET + "\",\"code\":\"expired_secret_key\"}}")
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(401, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var ai = new StreamingSummaryProvider("openai", "http://127.0.0.1:" + server.getAddress().getPort(),
+                    "synthetic", "test", "", Duration.ofSeconds(3));
+            var input = new SummaryInput("material", "subject", 1, "title", SummaryPrompt.VERSION,
+                    List.of(new SummaryInput.Page(1, "요약할 원문입니다. ".repeat(20), "", null, null)));
+            var response = new MockHttpServletResponse();
+            GenerationStream.run(response, events -> ai.generate(input));
+
+            String stream = response.getContentAsString();
+            assertEquals(200, response.getStatus());
+            assertTrue(stream.contains("\"status\":502"), stream);
+            assertTrue(stream.contains("\"upstreamStatus\":401"), stream);
+            assertTrue(stream.contains("AI API 인증에 실패했습니다."), stream);
+            assertFalse(stream.contains("\"type\":\"done\""), stream);
+            assertFalse(stream.contains(SECRET), stream);
+            assertFalse(output.getOut().contains(SECRET));
+        } finally {
+            server.stop(0);
+        }
+    }
 
     private void fail(String provider, String event) throws Exception {
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
